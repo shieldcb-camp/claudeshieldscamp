@@ -18,6 +18,7 @@
 //   STRIPE_SECRET_KEY = sk_live_... (or sk_test_... while testing)
 
 import Stripe from "stripe";
+import { countPaidRows } from "./lib/google-sheets.mjs";
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 
@@ -59,27 +60,15 @@ function priceIdForSession(sessionKey) {
   return null;
 }
 
-// Counts completed (paid) Checkout Sessions tagged with this session key,
-// regardless of which price tier (early/regular) they paid under. Stops
-// early once it reaches the cap — no need to keep paginating past that.
-// Note: Stripe's Search API has a short indexing delay (usually just a
-// few seconds), so there's a small chance two people right at the cap
-// boundary could both slip through — a minor, acceptable edge case, and
-// the same kind of overbooking risk any registration system has.
+// Counts paid registrations for a session by reading the registration sheet
+// (rows whose Payment Status is "Paid" -- the Stripe webhook flips rows to
+// Paid once a payment completes). Stripe's Search API doesn't cover Checkout
+// Sessions, so the sheet is the source of truth for how many spots are taken.
+// To reopen a spot (e.g. after a refund), change that row's Payment Status in
+// the sheet from "Paid" to anything else, such as "Refunded".
 async function countPaidRegistrations(sessionKey) {
-  let count = 0;
-  let page;
-  do {
-    const result = await stripe.checkout.sessions.search({
-      query: `status:'complete' AND metadata['session']:'${sessionKey}'`,
-      limit: 100,
-      page
-    });
-    count += result.data.length;
-    page = result.next_page;
-    if (count >= KIDS_CAMP_CAP) break;
-  } while (page);
-  return count;
+  const prefix = sessionKey === "session-1" ? "Session 1" : "Session 2";
+  return countPaidRows("Kids Camp Registrations", prefix);
 }
 
 export default async (req) => {
